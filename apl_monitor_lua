@@ -1,0 +1,59 @@
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+
+local DB_URL = "https://website-anime-pixel-legend-default-rtdb.asia-southeast1.firebasedatabase.app"
+local LICENSE_KEY = _G.APL_KEY or "SAHRUL-APL-30D-001"
+local INTERVAL = _G.APL_INTERVAL or 5
+
+local req = (typeof(request) == "function" and request)
+	or (typeof(http_request) == "function" and http_request)
+	or (syn and typeof(syn.request) == "function" and syn.request)
+	or (http and typeof(http.request) == "function" and http.request)
+
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
+local function kirimData()
+	local url = string.format("%s/licenses/%s/bots/%s.json", DB_URL, LICENSE_KEY, player.Name)
+	local payload = {
+		name = player.Name,
+		status = "Online",
+		last_update = os.time() * 1000,
+		gems = 100,
+		heroes = 5,
+		summon = 0,
+		tokens = 0,
+		gear = 0,
+		storage = 0,
+		stage = "In-Game"
+	}
+
+	local encoded = HttpService:JSONEncode(payload)
+
+	if req then
+		local ok, res = pcall(function()
+			return req({
+				Url = url,
+				Method = "PATCH",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = encoded
+			})
+		end)
+		print("[APL] req:", ok, res and res.StatusCode)
+	else
+		local ok, res = pcall(function()
+			return HttpService:RequestAsync({
+				Url = url,
+				Method = "PATCH",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = encoded
+			})
+		end)
+		print("[APL] HttpService:", ok, res and res.StatusCode)
+	end
+end
+
+print("[APL] Monitor aktif untuk:", player.Name, "| Key:", LICENSE_KEY)
+kirimData()
+while task.wait(INTERVAL) do
+	kirimData()
+end
