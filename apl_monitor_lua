@@ -13,8 +13,9 @@ local req = (typeof(request) == "function" and request)
 
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
+-- Membersihkan format angka koma atau singkatan K/M/B
 local function cleanNumber(val)
-	if not val then return 0 end
+	if val == nil then return 0 end
 	local str = string.upper(string.gsub(tostring(val), ",", ""))
 	local direct = tonumber(str)
 	if direct then return direct end
@@ -34,67 +35,105 @@ local function cleanNumber(val)
 	return (tonumber(str) or 0) * mult
 end
 
-local function scanGameDataV3()
-	local hasil = {
+-- Mengekstrak kandidat angka dari teks UI (misal "14,075" -> 14075)
+local function extractUiNumber(txt)
+	if not txt then return nil end
+	local s = tostring(txt)
+	if string.find(string.lower(s), "rollbrawl", 1, true) then
+		return nil
+	end
+	local matched = string.match(s, "[%d,]+%.?%d*[KMBkmb]?")
+	if not matched then return nil end
+	local cleaned = cleanNumber(matched)
+	if cleaned > 0 or matched == "0" then
+		return cleaned, matched
+	end
+	return nil
+end
+
+-- Memindai data game & mencari kandidat path Gems secara otomatis
+local function scanAndResolveGems()
+	local debugScan = {
 		player_attrs = {},
 		leaderstats = {},
 		player_values = {},
 		ui_numbers_all = {},
 		replicated_attrs = {},
-		replicated_values = {}
+		replicated_values = {},
+		gems_candidates = {}
 	}
 
-	pcall(function()
-		for k, v in pairs(player:GetAttributes()) do
-			hasil.player_attrs[tostring(k)] = tostring(v)
-		end
-	end)
+	local bestGems = nil
+	local bestSource = "pending_scan"
+	local bestScore = -1
 
+	-- 1. Cek leaderstats jika ada
 	pcall(function()
 		local ls = player:FindFirstChild("leaderstats")
 		if ls then
 			for _, v in ipairs(ls:GetDescendants()) do
 				if v:IsA("ValueBase") then
-					hasil.leaderstats[v.Name] = tostring(v.Value)
-				end
-			end
-		end
-	end)
-
-	pcall(function()
-		local count = 0
-		for _, v in ipairs(player:GetDescendants()) do
-			if v:IsA("ValueBase") and count < 80 then
-				count += 1
-				hasil.player_values[v:GetFullName()] = tostring(v.Value)
-			end
-		end
-	end)
-
-	pcall(function()
-		local pg = player:FindFirstChildOfClass("PlayerGui")
-		if pg then
-			local count = 0
-			for _, obj in ipairs(pg:GetDescendants()) do
-				if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and count < 120 then
-					local fullPath = obj:GetFullName()
-					local txt = tostring(obj.Text or "")
-					if txt ~= "" and string.match(txt, "%d") then
-						count += 1
-						hasil.ui_numbers_all[fullPath] = txt
+					debugScan.leaderstats[v.Name] = tostring(v.Value)
+					local n = string.lower(v.Name)
+					if string.find(n, "gem", 1, true) or string.find(n, "diamond", 1, true) or string.find(n, "crystal", 1, true) then
+						local num = cleanNumber(v.Value)
+						if 95 > bestScore then
+							bestScore = 95
+							bestGems = num
+							bestSource = "leaderstats." .. v.Name
+						end
 					end
 				end
 			end
 		end
 	end)
 
+	-- 2. Cek Attributes pada LocalPlayer
+	pcall(function()
+		for k, v in pairs(player:GetAttributes()) do
+			local ks = tostring(k)
+			debugScan.player_attrs[ks] = tostring(v)
+			local kl = string.lower(ks)
+			if string.find(kl, "gem", 1, true) or string.find(kl, "diamond", 1, true) or string.find(kl, "crystal", 1, true) then
+				local num = cleanNumber(v)
+				if 90 > bestScore then
+					bestScore = 90
+					bestGems = num
+					bestSource = "attr:" .. ks
+				end
+			end
+		end
+	end)
+
+	-- 3. Cek ValueBase di bawah LocalPlayer
+	pcall(function()
+		local count = 0
+		for _, v in ipairs(player:GetDescendants()) do
+			if v:IsA("ValueBase") and count < 80 then
+				count += 1
+				local fp = v:GetFullName()
+				debugScan.player_values[fp] = tostring(v.Value)
+				local nl = string.lower(v.Name)
+				if string.find(nl, "gem", 1, true) or string.find(nl, "diamond", 1, true) or string.find(nl, "crystal", 1, true) then
+					local num = cleanNumber(v.Value)
+					if 85 > bestScore then
+						bestScore = 85
+						bestGems = num
+						bestSource = fp
+					end
+				end
+			end
+		end
+	end)
+
+	-- 4. Cek ReplicatedStorage Attributes & ValueBase
 	pcall(function()
 		for k, v in pairs(ReplicatedStorage:GetAttributes()) do
-			hasil.replicated_attrs[tostring(k)] = tostring(v)
+			debugScan.replicated_attrs[tostring(k)] = tostring(v)
 		end
 		local count = 0
 		for _, v in ipairs(ReplicatedStorage:GetDescendants()) do
-			if v:IsA("ValueBase") and count < 40 then
+			if v:IsA("ValueBase") and count < 50 then
 				local n = string.lower(v.Name)
 				if string.find(n, "gem", 1, true)
 					or string.find(n, "diamond", 1, true)
@@ -104,13 +143,79 @@ local function scanGameDataV3()
 					or string.find(n, "hero", 1, true)
 					or string.find(n, tostring(player.UserId), 1, true) then
 					count += 1
-					hasil.replicated_values[v:GetFullName()] = tostring(v.Value)
+					local fp = v:GetFullName()
+					debugScan.replicated_values[fp] = tostring(v.Value)
+					if string.find(n, "gem", 1, true) or string.find(n, "diamond", 1, true) or string.find(n, "crystal", 1, true) then
+						local num = cleanNumber(v.Value)
+						if 80 > bestScore then
+							bestScore = 80
+							bestGems = num
+							bestSource = fp
+						end
+					end
 				end
 			end
 		end
 	end)
 
-	return hasil
+	-- 5. Scan PlayerGui untuk teks angka dan kandidat UI Gems
+	pcall(function()
+		local pg = player:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			local count = 0
+			local candCount = 0
+			for _, obj in ipairs(pg:GetDescendants()) do
+				if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+					local fullPath = obj:GetFullName()
+					local pathLower = string.lower(fullPath)
+					local txt = tostring(obj.Text or "")
+					if txt ~= "" and string.match(txt, "%d") and not string.find(pathLower, "rollbrawl", 1, true) then
+						if count < 140 then
+							count += 1
+							debugScan.ui_numbers_all[fullPath] = txt
+						end
+
+						local numVal, rawMatch = extractUiNumber(txt)
+						if numVal ~= nil then
+							local hasGemKeyword = string.find(pathLower, "gem", 1, true)
+								or string.find(pathLower, "diamond", 1, true)
+								or string.find(pathLower, "crystal", 1, true)
+								or string.find(pathLower, "currency", 1, true)
+
+							local isFormattedThousands = (rawMatch and string.find(rawMatch, ",", 1, true) ~= nil)
+							local score = 0
+
+							if hasGemKeyword then
+								score = 75
+							elseif isFormattedThousands and numVal >= 100 then
+								score = 60
+							elseif numVal >= 1000 then
+								score = 45
+							end
+
+							if score > 0 and candCount < 25 then
+								candCount += 1
+								debugScan.gems_candidates[fullPath] = string.format("%s (val=%s, score=%d)", txt, tostring(numVal), score)
+							end
+
+							if score > bestScore then
+								bestScore = score
+								bestGems = numVal
+								bestSource = "ui:" .. fullPath
+							end
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	if bestGems == nil then
+		bestGems = 0
+		bestSource = "pending_scan"
+	end
+
+	return bestGems, bestSource, debugScan
 end
 
 local function ambilLevelDariAttr()
@@ -121,48 +226,36 @@ local function ambilLevelDariAttr()
 	return nil
 end
 
+local function ambilPowerDariAttr()
+	local pwr = player:GetAttribute("Power") or player:GetAttribute("power")
+	if pwr ~= nil then
+		return cleanNumber(pwr)
+	end
+	return nil
+end
+
 local function kirimUpdate()
 	local url = string.format("%s/licenses/%s/bots/%s.json", DB_URL, LICENSE_KEY, player.Name)
-	local scanHasil = scanGameDataV3()
+	local gemsVal, gemsSrc, scanHasil = scanAndResolveGems()
 	local lvlAttr = ambilLevelDariAttr()
+	local pwrAttr = ambilPowerDariAttr()
 
 	local payload = {
 		name = player.Name,
 		status = "Online",
 		last_update = os.time() * 1000,
-		gems = 0,
-		gems_source = "awaiting_ui_path_confirmation",
+		gems = gemsVal,
+		gems_source = gemsSrc,
 		debug_scan = scanHasil
 	}
 
 	if lvlAttr then
 		payload.level = lvlAttr
 	end
+	if pwrAttr then
+		payload.power = pwrAttr
+	end
 
 	local encoded = HttpService:JSONEncode(payload)
 
-	if req then
-		pcall(function()
-			req({
-				Url = url,
-				Method = "PATCH",
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = encoded
-			})
-		end)
-	else
-		pcall(function()
-			HttpService:RequestAsync({
-				Url = url,
-				Method = "PATCH",
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = encoded
-			})
-		end)
-	end
-end
-
-kirimUpdate()
-while task.wait(INTERVAL) do
-	kirimUpdate()
-end
+	if
