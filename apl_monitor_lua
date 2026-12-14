@@ -44,14 +44,12 @@ local function scanGameDataV3()
 		replicated_values = {}
 	}
 
-	-- 1. Attributes pada LocalPlayer
 	pcall(function()
 		for k, v in pairs(player:GetAttributes()) do
 			hasil.player_attrs[tostring(k)] = tostring(v)
 		end
 	end)
 
-	-- 2. leaderstats jika ada
 	pcall(function()
 		local ls = player:FindFirstChild("leaderstats")
 		if ls then
@@ -63,7 +61,6 @@ local function scanGameDataV3()
 		end
 	end)
 
-	-- 3. ValueBase di bawah LocalPlayer
 	pcall(function()
 		local count = 0
 		for _, v in ipairs(player:GetDescendants()) do
@@ -74,7 +71,6 @@ local function scanGameDataV3()
 		end
 	end)
 
-	-- 4. Semua TextLabel / TextButton di PlayerGui yang mengandung angka (hingga 120 item)
 	pcall(function()
 		local pg = player:FindFirstChildOfClass("PlayerGui")
 		if pg then
@@ -92,7 +88,6 @@ local function scanGameDataV3()
 		end
 	end)
 
-	-- 5. Attributes & ValueBase pada ReplicatedStorage (batas aman)
 	pcall(function()
 		for k, v in pairs(ReplicatedStorage:GetAttributes()) do
 			hasil.replicated_attrs[tostring(k)] = tostring(v)
