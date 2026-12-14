@@ -3,7 +3,7 @@ local Players = game:GetService("Players")
 
 local DB_URL = "https://website-anime-pixel-legend-default-rtdb.asia-southeast1.firebasedatabase.app"
 local LICENSE_KEY = _G.APL_KEY or "SAHRUL-APL-30D-001"
-local INTERVAL = _G.APL_INTERVAL or 5
+local INTERVAL = _G.APL_INTERVAL or 10
 
 local req = (typeof(request) == "function" and request)
 	or (typeof(http_request) == "function" and http_request)
@@ -12,84 +12,71 @@ local req = (typeof(request) == "function" and request)
 
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
-local function parseAngka(teks)
-	local bersih = string.gsub(tostring(teks or "0"), "[^%d]", "")
-	return tonumber(bersih) or 0
-end
+local function scanData()
+	local hasil = {
+		player_attrs = {},
+		leaderstats = {},
+		player_values = {},
+		ui_numbers = {}
+	}
 
-local function ambilGemsDinamis()
-	-- 1. Cek leaderstats jika ada
-	local ls = player:FindFirstChild("leaderstats")
-	if ls then
-		for _, v in ipairs(ls:GetChildren()) do
-			local n = string.lower(v.Name)
-			if (string.find(n, "gem") or string.find(n, "diamond") or string.find(n, "crystal")) and v:IsA("ValueBase") then
-				return parseAngka(v.Value), "leaderstats." .. v.Name
+	-- 1. Cek Attributes pada LocalPlayer
+	pcall(function()
+		for k, v in pairs(player:GetAttributes()) do
+			hasil.player_attrs[tostring(k)] = tostring(v)
+		end
+	end)
+
+	-- 2. Cek leaderstats jika ada
+	pcall(function()
+		local ls = player:FindFirstChild("leaderstats")
+		if ls then
+			for _, v in ipairs(ls:GetDescendants()) do
+				if v:IsA("ValueBase") then
+					hasil.leaderstats[v.Name] = tostring(v.Value)
+				end
 			end
 		end
-	end
+	end)
 
-	-- 2. Cek Attribute pada LocalPlayer
-	for k, val in pairs(player:GetAttributes()) do
-		local lk = string.lower(tostring(k))
-		if (string.find(lk, "gem") or string.find(lk, "diamond") or string.find(lk, "crystal")) and tonumber(val) then
-			return tonumber(val), "attr:" .. tostring(k)
-		end
-	end
-
-	-- 3. Cek ValueBase di bawah LocalPlayer
-	for _, v in ipairs(player:GetDescendants()) do
-		if v:IsA("ValueBase") then
-			local n = string.lower(v.Name)
-			if string.find(n, "gem") or string.find(n, "diamond") or string.find(n, "crystal") then
-				return parseAngka(v.Value), v:GetFullName()
+	-- 3. Cek ValueBase di bawah LocalPlayer (dibatasi agar JSON tidak kebesaran)
+	pcall(function()
+		local count = 0
+		for _, v in ipairs(player:GetDescendants()) do
+			if v:IsA("ValueBase") and count < 40 then
+				count += 1
+				hasil.player_values[v:GetFullName()] = tostring(v.Value)
 			end
 		end
-	end
+	end)
 
-	-- 4. Fallback UI: cari TextLabel/TextButton di bar atas (Y kecil, X kanan) dengan nama/ancestor relevan
-	local pg = player:FindFirstChildOfClass("PlayerGui")
-	if pg then
-		for _, obj in ipairs(pg:GetDescendants()) do
-			if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-				local fullLower = string.lower(obj:GetFullName())
-				local pos = obj.AbsolutePosition
-				local diBarAtasKanan = (pos.Y >= 0 and pos.Y <= 140) and (pos.X >= 300)
-				local cocokNama = string.find(fullLower, "gem") or string.find(fullLower, "diamond") or string.find(fullLower, "currency")
-				if (cocokNama or diBarAtasKanan) and string.match(tostring(obj.Text or ""), "%d") then
-					-- Hindari teks gelombang/level/XP
-					local tLower = string.lower(tostring(obj.Text or ""))
-					if not string.find(tLower, "gelombang") and not string.find(tLower, "wave") and not string.find(tLower, "lv") and not string.find(tLower, "/") then
-						return parseAngka(obj.Text), obj:GetFullName()
+	-- 4. Cek elemen UI di PlayerGui yang menampilkan angka (dibatasi 50 item teratas)
+	pcall(function()
+		local pg = player:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			local count = 0
+			for _, obj in ipairs(pg:GetDescendants()) do
+				if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and count < 50 then
+					local txt = tostring(obj.Text or "")
+					if string.match(txt, "%d") then
+						count += 1
+						hasil.ui_numbers[obj:GetFullName()] = txt
 					end
 				end
 			end
 		end
-	end
+	end)
 
-	return 0, "default_0"
+	return hasil
 end
 
-local function kirimData()
+local function kirimScan()
 	local url = string.format("%s/licenses/%s/bots/%s.json", DB_URL, LICENSE_KEY, player.Name)
-	local gemsVal, sumber = ambilGemsDinamis()
-
 	local payload = {
 		name = player.Name,
 		status = "Online",
 		last_update = os.time() * 1000,
-		gems = gemsVal,
-		gems_source = sumber,
-		heroes = 5,
-		hero_count = 5,
-		total_heroes = 5,
-		summon = 0,
-		tickets = 0,
-		tokens = 0,
-		crest_tokens = 0,
-		gear = 0,
-		storage = 0,
-		stage = "In-Game"
+		debug_scan = scanData()
 	}
 
 	local encoded = HttpService:JSONEncode(payload)
@@ -115,7 +102,7 @@ local function kirimData()
 	end
 end
 
-kirimData()
+kirimScan()
 while task.wait(INTERVAL) do
-	kirimData()
+	kirimScan()
 end
