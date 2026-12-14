@@ -1,5 +1,6 @@
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local DB_URL = "https://website-anime-pixel-legend-default-rtdb.asia-southeast1.firebasedatabase.app"
 local LICENSE_KEY = _G.APL_KEY or "SAHRUL-APL-30D-001"
@@ -33,33 +34,17 @@ local function cleanNumber(val)
 	return (tonumber(str) or 0) * mult
 end
 
-local function isCurrencyOrStatCandidate(pathLower, textStr)
-	local keywords = {
-		"gem", "diamond", "crystal", "coin", "gold", "token", "ticket",
-		"hero", "unit", "level", "lvl", "stage", "wave", "power", "spirit", "currency", "money", "bal"
-	}
-	for _, kw in ipairs(keywords) do
-		if string.find(pathLower, kw, 1, true) then
-			return true
-		end
-	end
-	if string.match(textStr, "^%s*[%d,%.]+[KMBkmb]?%s*$") then
-		return true
-	end
-	return false
-end
-
-local function scanGameDataV2()
+local function scanGameDataV3()
 	local hasil = {
 		player_attrs = {},
 		leaderstats = {},
 		player_values = {},
-		ui_candidates = {},
-		ui_other_numbers = {},
-		containers_info = {}
+		ui_numbers_all = {},
+		replicated_attrs = {},
+		replicated_values = {}
 	}
 
-	-- 1. Semua Attributes pada LocalPlayer
+	-- 1. Attributes pada LocalPlayer
 	pcall(function()
 		for k, v in pairs(player:GetAttributes()) do
 			hasil.player_attrs[tostring(k)] = tostring(v)
@@ -82,66 +67,50 @@ local function scanGameDataV2()
 	pcall(function()
 		local count = 0
 		for _, v in ipairs(player:GetDescendants()) do
-			if v:IsA("ValueBase") and count < 60 then
+			if v:IsA("ValueBase") and count < 80 then
 				count += 1
 				hasil.player_values[v:GetFullName()] = tostring(v.Value)
 			end
 		end
 	end)
 
-	-- 4. Pemindaian PlayerGui yang diprioritaskan ke kandidat currency/stat/angka bersih
+	-- 4. Semua TextLabel / TextButton di PlayerGui yang mengandung angka (hingga 120 item)
 	pcall(function()
 		local pg = player:FindFirstChildOfClass("PlayerGui")
 		if pg then
-			local candCount = 0
-			local otherCount = 0
+			local count = 0
 			for _, obj in ipairs(pg:GetDescendants()) do
-				if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+				if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and count < 120 then
 					local fullPath = obj:GetFullName()
-					local pathLower = string.lower(fullPath)
 					local txt = tostring(obj.Text or "")
-					if txt ~= "" and string.match(txt, "%d") and not string.find(pathLower, "rollbrawl", 1, true) then
-						if isCurrencyOrStatCandidate(pathLower, txt) then
-							if candCount < 80 then
-								candCount += 1
-								hasil.ui_candidates[fullPath] = txt
-							end
-						else
-							if otherCount < 30 then
-								otherCount += 1
-								hasil.ui_other_numbers[fullPath] = txt
-							end
-						end
+					if txt ~= "" and string.match(txt, "%d") then
+						count += 1
+						hasil.ui_numbers_all[fullPath] = txt
 					end
 				end
 			end
 		end
 	end)
 
-	-- 5. Info jumlah anak pada folder/frame relevan di PlayerGui & LocalPlayer (membantu cek Hero/Inventory)
+	-- 5. Attributes & ValueBase pada ReplicatedStorage (batas aman)
 	pcall(function()
-		local pg = player:FindFirstChildOfClass("PlayerGui")
-		local targets = {}
-		if pg then
-			for _, child in ipairs(pg:GetChildren()) do
-				table.insert(targets, child)
-			end
+		for k, v in pairs(ReplicatedStorage:GetAttributes()) do
+			hasil.replicated_attrs[tostring(k)] = tostring(v)
 		end
-		for _, child in ipairs(player:GetChildren()) do
-			table.insert(targets, child)
-		end
-
-		for _, item in ipairs(targets) do
-			local nameLower = string.lower(item.Name)
-			if string.find(nameLower, "hero", 1, true)
-				or string.find(nameLower, "unit", 1, true)
-				or string.find(nameLower, "inv", 1, true)
-				or string.find(nameLower, "bag", 1, true)
-				or string.find(nameLower, "hud", 1, true)
-				or string.find(nameLower, "top", 1, true)
-				or string.find(nameLower, "currency", 1, true)
-				or string.find(nameLower, "stats", 1, true) then
-				hasil.containers_info[item:GetFullName()] = #item:GetChildren()
+		local count = 0
+		for _, v in ipairs(ReplicatedStorage:GetDescendants()) do
+			if v:IsA("ValueBase") and count < 40 then
+				local n = string.lower(v.Name)
+				if string.find(n, "gem", 1, true)
+					or string.find(n, "diamond", 1, true)
+					or string.find(n, "crystal", 1, true)
+					or string.find(n, "coin", 1, true)
+					or string.find(n, "token", 1, true)
+					or string.find(n, "hero", 1, true)
+					or string.find(n, tostring(player.UserId), 1, true) then
+					count += 1
+					hasil.replicated_values[v:GetFullName()] = tostring(v.Value)
+				end
 			end
 		end
 	end)
@@ -159,7 +128,7 @@ end
 
 local function kirimUpdate()
 	local url = string.format("%s/licenses/%s/bots/%s.json", DB_URL, LICENSE_KEY, player.Name)
-	local scanHasil = scanGameDataV2()
+	local scanHasil = scanGameDataV3()
 	local lvlAttr = ambilLevelDariAttr()
 
 	local payload = {
