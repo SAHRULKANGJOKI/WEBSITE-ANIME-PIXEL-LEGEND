@@ -12,7 +12,6 @@ local req = (typeof(request) == "function" and request)
 
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
--- Membersihkan format angka koma atau singkatan K/M/B
 local function cleanNumber(val)
 	if not val then return 0 end
 	local str = string.upper(string.gsub(tostring(val), ",", ""))
@@ -34,21 +33,40 @@ local function cleanNumber(val)
 	return (tonumber(str) or 0) * mult
 end
 
--- Memindai struktur data dinamis tanpa mencari angka statis dan memblokir RollBrawl.Stage
-local function scanGameData()
+local function isCurrencyOrStatCandidate(pathLower, textStr)
+	local keywords = {
+		"gem", "diamond", "crystal", "coin", "gold", "token", "ticket",
+		"hero", "unit", "level", "lvl", "stage", "wave", "power", "spirit", "currency", "money", "bal"
+	}
+	for _, kw in ipairs(keywords) do
+		if string.find(pathLower, kw, 1, true) then
+			return true
+		end
+	end
+	if string.match(textStr, "^%s*[%d,%.]+[KMBkmb]?%s*$") then
+		return true
+	end
+	return false
+end
+
+local function scanGameDataV2()
 	local hasil = {
 		player_attrs = {},
 		leaderstats = {},
 		player_values = {},
-		ui_numbers = {}
+		ui_candidates = {},
+		ui_other_numbers = {},
+		containers_info = {}
 	}
 
+	-- 1. Semua Attributes pada LocalPlayer
 	pcall(function()
 		for k, v in pairs(player:GetAttributes()) do
 			hasil.player_attrs[tostring(k)] = tostring(v)
 		end
 	end)
 
+	-- 2. leaderstats jika ada
 	pcall(function()
 		local ls = player:FindFirstChild("leaderstats")
 		if ls then
@@ -60,30 +78,39 @@ local function scanGameData()
 		end
 	end)
 
+	-- 3. ValueBase di bawah LocalPlayer
 	pcall(function()
 		local count = 0
 		for _, v in ipairs(player:GetDescendants()) do
-			if v:IsA("ValueBase") and count < 40 then
+			if v:IsA("ValueBase") and count < 60 then
 				count += 1
 				hasil.player_values[v:GetFullName()] = tostring(v.Value)
 			end
 		end
 	end)
 
+	-- 4. Pemindaian PlayerGui yang diprioritaskan ke kandidat currency/stat/angka bersih
 	pcall(function()
 		local pg = player:FindFirstChildOfClass("PlayerGui")
 		if pg then
-			local count = 0
+			local candCount = 0
+			local otherCount = 0
 			for _, obj in ipairs(pg:GetDescendants()) do
-				if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and count < 60 then
+				if obj:IsA("TextLabel") or obj:IsA("TextButton") then
 					local fullPath = obj:GetFullName()
 					local pathLower = string.lower(fullPath)
-					-- Hindari jalur RollBrawl / Stage yang sebelumnya salah terambil
-					if not string.find(pathLower, "rollbrawl") and not string.find(pathLower, ".stage.") then
-						local txt = tostring(obj.Text or "")
-						if string.match(txt, "%d") then
-							count += 1
-							hasil.ui_numbers[fullPath] = txt
+					local txt = tostring(obj.Text or "")
+					if txt ~= "" and string.match(txt, "%d") and not string.find(pathLower, "rollbrawl", 1, true) then
+						if isCurrencyOrStatCandidate(pathLower, txt) then
+							if candCount < 80 then
+								candCount += 1
+								hasil.ui_candidates[fullPath] = txt
+							end
+						else
+							if otherCount < 30 then
+								otherCount += 1
+								hasil.ui_other_numbers[fullPath] = txt
+							end
 						end
 					end
 				end
@@ -91,53 +118,62 @@ local function scanGameData()
 		end
 	end)
 
+	-- 5. Info jumlah anak pada folder/frame relevan di PlayerGui & LocalPlayer (membantu cek Hero/Inventory)
+	pcall(function()
+		local pg = player:FindFirstChildOfClass("PlayerGui")
+		local targets = {}
+		if pg then
+			for _, child in ipairs(pg:GetChildren()) do
+				table.insert(targets, child)
+			end
+		end
+		for _, child in ipairs(player:GetChildren()) do
+			table.insert(targets, child)
+		end
+
+		for _, item in ipairs(targets) do
+			local nameLower = string.lower(item.Name)
+			if string.find(nameLower, "hero", 1, true)
+				or string.find(nameLower, "unit", 1, true)
+				or string.find(nameLower, "inv", 1, true)
+				or string.find(nameLower, "bag", 1, true)
+				or string.find(nameLower, "hud", 1, true)
+				or string.find(nameLower, "top", 1, true)
+				or string.find(nameLower, "currency", 1, true)
+				or string.find(nameLower, "stats", 1, true) then
+				hasil.containers_info[item:GetFullName()] = #item:GetChildren()
+			end
+		end
+	end)
+
 	return hasil
 end
 
--- Mencari nilai Gems secara dinamis tanpa angka statis maupun RollBrawl.Stage
-local function ambilGemsAman()
-	local ls = player:FindFirstChild("leaderstats")
-	if ls then
-		for _, v in ipairs(ls:GetChildren()) do
-			local n = string.lower(v.Name)
-			if (string.find(n, "gem") or string.find(n, "diamond") or string.find(n, "crystal")) and v:IsA("ValueBase") then
-				return cleanNumber(v.Value), "leaderstats." .. v.Name
-			end
-		end
+local function ambilLevelDariAttr()
+	local lvl = player:GetAttribute("Level") or player:GetAttribute("level")
+	if lvl ~= nil then
+		return cleanNumber(lvl)
 	end
-
-	for k, val in pairs(player:GetAttributes()) do
-		local lk = string.lower(tostring(k))
-		if (string.find(lk, "gem") or string.find(lk, "diamond") or string.find(lk, "crystal")) and tonumber(val) then
-			return tonumber(val), "attr:" .. tostring(k)
-		end
-	end
-
-	for _, v in ipairs(player:GetDescendants()) do
-		if v:IsA("ValueBase") then
-			local n = string.lower(v.Name)
-			if string.find(n, "gem") or string.find(n, "diamond") or string.find(n, "crystal") then
-				return cleanNumber(v.Value), v:GetFullName()
-			end
-		end
-	end
-
-	return 0, "pending_scan"
+	return nil
 end
 
 local function kirimUpdate()
 	local url = string.format("%s/licenses/%s/bots/%s.json", DB_URL, LICENSE_KEY, player.Name)
-	local gemsVal, sumber = ambilGemsAman()
-	local scanHasil = scanGameData()
+	local scanHasil = scanGameDataV2()
+	local lvlAttr = ambilLevelDariAttr()
 
 	local payload = {
 		name = player.Name,
 		status = "Online",
 		last_update = os.time() * 1000,
-		gems = gemsVal,
-		gems_source = sumber,
+		gems = 0,
+		gems_source = "awaiting_ui_path_confirmation",
 		debug_scan = scanHasil
 	}
+
+	if lvlAttr then
+		payload.level = lvlAttr
+	end
 
 	local encoded = HttpService:JSONEncode(payload)
 
